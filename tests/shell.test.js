@@ -17,6 +17,32 @@ test('WhatIf previews mutations and does not satisfy actual filesystem effects',
 test('yen currency, string payloads and literal search are not path-normalized',()=>{const s=fresh();ok(s,'Set-Content C:¥Lab¥Reports¥amount.txt -Value "¥1000 ￥2000"');assert.equal(file(s,'C:\\Lab\\Reports\\amount.txt').content,'¥1000 ￥2000\n');assert.match(ok(s,'Select-String -Path C:¥Lab¥Reports¥amount.txt -Pattern ¥1000 -SimpleMatch').stdout,/¥1000/);ok(s,'"Price ¥3000" > C:¥Lab¥Reports¥extra.txt');assert.equal(file(s,'C:\\Lab\\Reports\\extra.txt').content,'Price ¥3000\n');});
 test('object pipeline keeps numbers and selects properties without reparsing display text',()=>{const r=ok(fresh(),'Get-Process | Where-Object CPU -gt 10 | Select-Object ProcessName,CPU');assert.deepEqual(items(r),[{ProcessName:'NotesApp',CPU:125}]);assert.equal(r.trace[1].inputCount,14);assert.equal(r.trace[1].outputCount,1);assert.equal(r.trace[1].inputType,'System.Diagnostics.Process');});
 test('Where script blocks and simplified property form are equivalent',()=>{const s=fresh();const a=ok(s,'Get-Process | Where-Object { $_.CPU -gt 10 }');const b=ok(s,'Get-Process | Where-Object CPU -gt 10');assert.deepEqual(items(a),items(b));assert.equal(items(ok(s,"Get-Service | Where-Object { $_.Status -eq 'Stopped' }")).length,6);});
+test('Where-Object rejects unsupported compound predicates without filtering a partial expression', () => {
+  const s = fresh();
+  for (const filter of [
+    "$_.Status -eq 'Stopped' -or $_.Status -eq 'Running'",
+    "$_.Name -eq 'Spooler' -and 'false'",
+    "$_.Name -eq 'Spooler'-xor'other'",
+    '$_.CPU -gt 10 -and 0',
+  ]) {
+    const r = Shell.run(s, 'Get-Service | Where-Object { ' + filter + ' } | Measure-Object');
+    assert.equal(r.code, 1, filter);
+    assert.match(r.stderr, /one comparison/i);
+    assert.equal(r.stdout, '');
+    assert.equal(r.trace.at(-1).name, 'where-object');
+  }
+  const r = ok(s, "Get-Service | Where-Object { $_.Name -ne 'Spooler -or ''another''' }");
+  assert.equal(items(r).length, s.pc.services.length);
+});
+test('Where-Object retains quoted wildcard, Unicode and multiword literal values', () => {
+  const s = Shell.createSession({files: [{path: 'C:\\Lab\\labels.csv', content: 'Name\n東京\n大阪\n'}]});
+  const wildcard = ok(s, "Get-Process | Where-Object { $_.ProcessName -like 'Not*' }");
+  const unicode = ok(s, "Import-Csv C:\\Lab\\labels.csv | Where-Object { $_.Name -eq '東京' }");
+  const multiword = ok(s, 'Get-Service | Where-Object DisplayName -eq "Print Spooler"');
+  assert.deepEqual(items(wildcard).map(item => item.ProcessName), ['NotesApp']);
+  assert.deepEqual(items(unicode).map(item => item.Name), ['東京']);
+  assert.deepEqual(items(multiword).map(item => item.Name), ['Spooler']);
+});
 test('CSV values are strings; explicit cast controls numeric comparison',()=>{const s=fresh();const a=ok(s,'Import-Csv C:\\Lab\\devices.csv');assert.equal(typeof items(a)[0].FreeGB,'string');assert.deepEqual(items(ok(s,'Import-Csv C:\\Lab\\devices.csv | Where-Object { [int]$_.FreeGB -lt 10 } | Select-Object Name')).map(x=>x.Name),['PC-014','PC-032']);assert.equal(items(ok(s,'Import-Csv C:\\Lab\\devices.csv | Where-Object FreeGB -lt 10')).length,0);});
 test('sort, group, measure and foreach operate on objects',()=>{const s=fresh();assert.equal(items(ok(s,'Get-Process | Sort-Object CPU -Descending | Select-Object -First 1'))[0].Id,4320);assert.equal(items(ok(s,'Get-Process | Measure-Object CPU -Sum'))[0].Sum,175);assert.deepEqual(items(ok(s,'Import-Csv C:\\Lab\\devices.csv | Group-Object Department')).map(x=>[x.Name,x.Count]),[['Sales',2],['Support',1]]);assert.deepEqual(items(ok(s,'Get-Process | ForEach-Object { $_.ProcessName }')),s.pc.processes.map(p=>p.ProcessName));});
 test('CSV export and import round-trip selected fields and quoting',()=>{const s=fresh();ok(s,'Get-Process | Select-Object ProcessName,CPU | Export-Csv C:\\Lab\\Reports\\processes.csv -NoTypeInformation');const r=ok(s,'Import-Csv C:\\Lab\\Reports\\processes.csv');assert.deepEqual(items(r)[0],{ProcessName:'NotesApp',CPU:'125'});ok(s,"Set-Content C:\\Lab\\Reports\\quoted.csv -Value 'Name,Note`nA,"+'"a,b"'+"'");const q=Shell.run(s,'Import-Csv C:\\Lab\\Reports\\quoted.csv');assert.equal(q.code,0);assert.equal(items(q).length,0,'single quotes keep a literal backtick-n, not a newline');assert.match(file(s,'C:\\Lab\\Reports\\quoted.csv').content,/`n/);ok(s,'Set-Content C:\\Lab\\Reports\\quoted.csv -Value "Name,Note`nA,`"a,b`""');assert.deepEqual(items(ok(s,'Import-Csv C:\\Lab\\Reports\\quoted.csv')),[{Name:'A',Note:'a,b'}]);});

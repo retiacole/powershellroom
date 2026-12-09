@@ -263,7 +263,14 @@
     if(args[0]&&/^-[A-Za-z]/.test(args[0])&&parameterKey(args[0],['property'])==='property')args[0]='-property';
     const propertyArgument=args[args[0]==='-property'?1:0];
     if(propertyArgument?.startsWith('$_.'))fail('Where-Object received $_.Property without a script block. Use Where-Object { $_.Status -eq Stopped } or Where-Object Status -eq Stopped.');
-    if(args.length===1&&args[0].startsWith('{')){const m=args[0].match(/^\{\s*(\[int\]|\[double\])?\s*\$_\.([A-Za-z][\w]*)\s+-(eq|ne|gt|ge|lt|le|like)\s+(.+?)\s*\}$/i);if(!m)unsupported('Where-Object supports { $_.Property -operator value }, optionally [int] or [double].');[,cast,prop,op,value]=m;value=literal(value,session);}
+    if (args.length === 1 && args[0].startsWith('{')) {
+      const match = args[0].match(/^\{\s*(\[int\]|\[double\])?\s*\$_\.([A-Za-z][\w]*)\s+-(eq|ne|gt|ge|lt|le|like)\s+(.+?)\s*\}$/i);
+      if (!match) unsupported('Where-Object supports { $_.Property -operator value }, optionally [int] or [double].');
+      [, cast, prop, op, value] = match;
+      const singleLiteral = /^(?:'(?:[^']|'')*'|"(?:[^"`]|""|`[\s\S])*"|\$(?:true|false)|[\w.:\\/-]+)$/i;
+      if (!singleLiteral.test(value)) unsupported('Where-Object supports one comparison with one literal value in a script block.');
+      value = literal(value, session);
+    }
     else {const a=args[0]?.toLowerCase()==='-property'?args.slice(1):args;if(a.length!==3||!/^-(eq|ne|gt|ge|lt|le|like)$/i.test(a[1]))unsupported('Use Where-Object Property -eq value or a simple script block.');[prop,op,value]=a;op=op.slice(1);value=literal(value,session);}
     safeKey(prop);
     return obj=>{let left=property(obj,prop),right=value;if(cast){left=Number(left);if(!Number.isFinite(left))fail('Cannot convert the selected value to a number.');}else if(typeof left==='string')right=String(right);else if(typeof left==='number')right=Number(right);
@@ -382,6 +389,7 @@
   }
   function explainError(message,language) {
     const english=language==='en';
+    if (!english && message.startsWith('[Simulator] Where-Object supports one comparison')) return message + '\nこの教材の Where-Object のスクリプトブロックでは、比較演算子と値を一つずつ指定してください。';
     if(message.startsWith('A positional parameter cannot be found'))return message+'\n'+(english?'Spaces split arguments. Put a path or text containing spaces in quotes, for example "C:\\Lab\\Shared Files\\guide.txt" or "Ticket 1042".':'空白で引数が分かれています。空白を含むパスや本文を引用符で囲んでください。例: "C:\\Lab\\Shared Files\\guide.txt" / "Ticket 1042"');
     if(message.startsWith('Where-Object received'))return message+'\n'+(english?'Use braces around an expression containing $_, or omit $_. in the simplified form.':'$_ を使う式は { } で囲みます。簡易形式では $_. を付けずにプロパティ名を書きます。');
     if(message.startsWith('Ambiguous parameter'))return message+'\n'+(english?'Type more of the parameter name until only one candidate matches.':'候補が一つになるまでパラメーター名を長く入力してください。');
