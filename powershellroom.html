@@ -630,7 +630,31 @@ dialog::backdrop { overflow:hidden; overscroll-behavior:contain; }
     if(/^\$env:/i.test(input)){const key=input.slice(5).toLowerCase();const env={computername:'PC-014',userprofile:'C:\\Users\\student',temp:'C:\\Users\\student\\AppData\\Local\\Temp',username:'student'};if(!own(env,key))unsupported('Unknown environment variable.');return result([env[key]],'System.String');}
     if(/^\$PSVersionTable(?:\.\w+)?$/i.test(input)){const table={PSVersion:'7.5.0',PSEdition:'Core',OS:'Microsoft Windows 11',Platform:'Win32NT'};const prop=input.split('.')[1];return prop?result([property(table,prop)],'System.String'):result([table],'System.Collections.Hashtable');}
     if(/^\$(true|false)$/i.test(input))return result([input.toLowerCase()==='$true'],'System.Boolean');
-    const m=input.match(/^\$([A-Za-z][\w]*)(?:\.([A-Za-z][\w]*))?$/);if(m){const key=m[1].toLowerCase();safeKey(key);if(!own(s.variables,key))fail('Variable is not defined: $'+m[1]);const val=clone(s.variables[key]);if(m[2]){if(/^(count|length)$/i.test(m[2])&&val.items.length!==1)return result([val.items.length],'System.Int32');return result(val.items.map(x=>property(x,m[2])),'System.Object');}return val;}
+    const variable=input.match(/^\$([A-Za-z][\w]*)(?:\.([A-Za-z][\w]*))?$/);
+    if(variable){
+      const [,name,member]=variable;
+      const key=name.toLowerCase();
+      safeKey(key);
+      if(!own(s.variables,key))fail('Variable is not defined: $'+name);
+      const value=clone(s.variables[key]);
+      if(!member)return value;
+      if(/^count$/i.test(member)){
+        let count=value.items.length;
+        if(count===1){
+          const [item]=value.items;
+          // A singleton keeps its real Count property; otherwise PowerShell supplies one.
+          if(Array.isArray(item))count=item.length;
+          else if(item===null)count=0;
+          else if(typeof item==='object'){
+            const actual=property(item,member);
+            if(actual!==undefined)return result([actual],'System.Object');
+          }
+        }
+        return result([count],'System.Int32');
+      }
+      if(/^length$/i.test(member)&&value.items.length!==1)return result([value.items.length],'System.Int32');
+      return result(value.items.map(item=>property(item,member)),'System.Object');
+    }
     if(/^-?\d+(?:\.\d+)?(?:KB|MB|GB)?$/i.test(input)){const m=input.match(/^(-?\d+(?:\.\d+)?)(KB|MB|GB)?$/i);return result([+m[1]*({KB:1024,MB:1048576,GB:1073741824}[m[2]?.toUpperCase()]||1)],'System.Double');}
     unsupported('Only simple variable/property references are implemented here.');
   }

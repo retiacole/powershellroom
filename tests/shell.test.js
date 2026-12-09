@@ -20,7 +20,9 @@ test('Where script blocks and simplified property form are equivalent',()=>{cons
 test('Where-Object rejects unsupported compound predicates without filtering a partial expression', () => {
   const s = fresh();
   for (const filter of [
-    "$_.Status -eq 'Stopped' -or $_.Status -eq 'Running'",
+    "$_.Status -eq 'Stopped' -and $_.StartType -eq 'Automatic'",
+    "$_.Status -eq 'Running' -or $_.Name -eq 'Spooler'",
+    '$_.Status -eq Stopped please',
     "$_.Name -eq 'Spooler' -and 'false'",
     "$_.Name -eq 'Spooler'-xor'other'",
     '$_.CPU -gt 10 -and 0',
@@ -49,6 +51,19 @@ test('CSV export and import round-trip selected fields and quoting',()=>{const s
 test('Format commands retain display intent and reject downstream CSV misuse',()=>{const s=fresh();const r=ok(s,'Get-Process | Format-Table ProcessName,CPU -AutoSize');assert.equal(r.trace.at(-1).outputType,'PSR.FormatData');assert.match(r.stdout,/NotesApp/);const bad=Shell.run(s,'Get-Process | Format-Table | Export-Csv C:\\Lab\\Reports\\bad.csv -NoTypeInformation');assert.equal(bad.code,1);assert.equal(file(s,'C:\\Lab\\Reports\\bad.csv'),undefined);ok(s,'Get-Process | Format-List ProcessName,CPU | Out-File C:\\Lab\\Reports\\processes.txt -Encoding utf8');assert.match(file(s,'C:\\Lab\\Reports\\processes.txt').content,/CPU : 125/);});
 test('JSON converts data with types intact and rejects unsafe keys',()=>{const s=fresh();const r=ok(s,'Get-Content C:\\Lab\\settings.json -Raw | ConvertFrom-Json | Select-Object Name,FreeGB');assert.deepEqual(items(r),[{Name:'PC-014',FreeGB:8}]);ok(s,'Get-Process | Select-Object ProcessName,CPU | ConvertTo-Json | Set-Content C:\\Lab\\Reports\\p.json');assert.equal(items(ok(s,'Get-Content C:\\Lab\\Reports\\p.json -Raw | ConvertFrom-Json')).length,14);assert.equal(Shell.run(s,"'{\"__proto__\":{\"polluted\":true}}' | ConvertFrom-Json").code,1);assert.equal({}.polluted,undefined);});
 test('variables preserve objects rather than formatted text across restore',()=>{const s=fresh();assert.equal(ok(s,'$procs = Get-Process').stdout,'');assert.equal(ok(s,'$procs').trace[0].name,'$procs');assert.equal(items(ok(s,'$procs | Measure-Object'))[0].Count,14);const restored=Shell.restoreSession(JSON.parse(JSON.stringify(s)));assert.deepEqual(items(ok(restored,'$procs | Select-Object -ExpandProperty Id')),s.pc.processes.map(p=>p.Id));assert.equal(ok(s,'$PSVersionTable').trace[0].name,'$psversiontable');assert.match(ok(s,'$env:COMPUTERNAME').stdout,/PC-014/);});
+test('Count handles zero, one and many pipeline results without hiding a real Count property',()=>{
+ const s=fresh();
+ ok(s,'$none = Get-Service | Where-Object Name -eq Missing');
+ ok(s,'$one = Get-Service | Where-Object Name -eq Spooler');
+ ok(s,'$many = Get-Service');
+ ok(s,'$measurement = Get-Service | Measure-Object');
+ ok(s,"$text = 'Spooler'");
+ for(const [expression,expected] of [['$none.Count',0],['$one.cOuNt',1],['$many.Count',15],['$measurement.Count',15],['$text.Count',1],['$text.Length',7]]){
+  const r=ok(s,expression);
+  assert.deepEqual(items(r),[expected],expression);
+  assert.equal(r.stdout,String(expected),expression);
+ }
+});
 test('Get-Member exposes hidden process properties, native definitions and methods',()=>{
  const s=fresh(),display=ok(s,'Get-Process');
  for(const name of ['Path','StartTime','Responding'])assert.ok(!display.stdout.includes(name));
